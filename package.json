@@ -1,0 +1,10 @@
+{
+  "name": "image-resizer-4-printing",
+  "private": true,
+  "description": "Recorta imágenes en figuras de tamaño exacto para imprimir y cortar con Cricut",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "python3 -m http.server 8000"
+  }
+}

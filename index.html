@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Recorte para Cricut</title>
+    <meta
+      name="description"
+      content="Recorta fotos en círculos de tamaño exacto y genera PNG para Print Then Cut o una hoja PDF lista para imprimir."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23c2185b'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='white' stroke-width='2' stroke-dasharray='3 2'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="src/main.js"></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <h1>Recorte para Cricut</h1>
+      <p>
+        Sube tus fotos, elige el tamaño exacto y descarga un PNG para <em>Print Then Cut</em> o una hoja PDF para
+        imprimir. Todo se procesa en tu navegador: las imágenes no se suben a ningún servidor.
+      </p>
+    </header>
+
+    <main class="layout">
+      <section class="panel" aria-labelledby="h-images">
+        <h2 id="h-images"><span class="step">1</span> Imágenes</h2>
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="file-input" accept="image/*" multiple />
+          <strong>Elegir imágenes</strong>
+          <span>o arrástralas o pégalas aquí</span>
+        </label>
+        <p class="empty" id="empty-list">Aún no hay imágenes.</p>
+        <ul class="item-list" id="item-list"></ul>
+        <button type="button" id="download-all-png" disabled>Descargar todas las PNG</button>
+      </section>
+
+      <section class="panel" aria-labelledby="h-editor">
+        <h2 id="h-editor"><span class="step">2</span> Ajustar</h2>
+        <div class="editor-wrap">
+          <canvas
+            id="editor"
+            tabindex="0"
+            aria-label="Editor de encuadre. Arrastra para mover la imagen; usa la rueda, el pellizco o las teclas + y − para acercar."
+          ></canvas>
+        </div>
+        <p class="hint">
+          Arrastra para mover · rueda o pellizco para acercar · flechas para ajuste fino.
+          <span class="legend"><i class="sw cut"></i>corte <i class="sw safe"></i>zona segura <i class="sw bleed"></i>sangrado</span>
+        </p>
+
+        <fieldset id="editor-controls" disabled>
+          <div class="field">
+            <label for="size-cm">Tamaño de corte (diámetro)</label>
+            <div class="size-row">
+              <input type="number" id="size-cm" min="0.5" max="60" step="0.1" inputmode="decimal" />
+              <span>cm</span>
+              <output id="size-in" class="muted"></output>
+            </div>
+            <div class="chips" id="size-chips" role="group" aria-label="Tamaños rápidos"></div>
+            <button type="button" id="apply-size-all" class="link">Aplicar este tamaño a todas las imágenes</button>
+          </div>
+
+          <div class="field">
+            <label for="zoom">Zoom</label>
+            <input type="range" id="zoom" min="0.3" max="10" step="0.01" />
+          </div>
+
+          <div class="field">
+            <label for="rotation">Rotación <output id="rotation-out" class="muted"></output></label>
+            <input type="range" id="rotation" min="-180" max="180" step="0.5" />
+            <div class="btn-row">
+              <button type="button" id="rot-left">↺ 90°</button>
+              <button type="button" id="rot-right">↻ 90°</button>
+              <button type="button" id="flip">Espejo</button>
+              <button type="button" id="reset-view">Centrar</button>
+            </div>
+          </div>
+
+          <div class="field two">
+            <label>Fondo <input type="color" id="background" /></label>
+            <label>Zona segura <input type="number" id="safe-mm" min="0" max="10" step="0.5" /> mm</label>
+          </div>
+
+          <div class="quality" id="quality" role="status"></div>
+          <button type="button" class="primary" id="download-png">Descargar PNG (Print Then Cut)</button>
+        </fieldset>
+      </section>
+
+      <section class="panel" aria-labelledby="h-sheet">
+        <h2 id="h-sheet"><span class="step">3</span> Hoja para imprimir</h2>
+        <form class="sheet-form" id="sheet-form">
+          <label class="wide">
+            Papel
+            <select id="paper"></select>
+          </label>
+          <label>Margen <span><input type="number" id="margin" min="0" max="40" step="0.5" /> mm</span></label>
+          <label>Separación <span><input type="number" id="gap" min="0" max="30" step="0.5" /> mm</span></label>
+          <label>Sangrado <span><input type="number" id="bleed" min="0" max="5" step="0.5" /> mm</span></label>
+          <label>
+            Acomodo
+            <select id="mode">
+              <option value="auto">Máximo aprovechamiento</option>
+              <option value="grid">Cuadrícula</option>
+            </select>
+          </label>
+          <label class="check wide"><input type="checkbox" id="cut-guide" /> Dibujar línea de corte</label>
+          <label class="check wide"><input type="checkbox" id="verification-bar" /> Barra de 5 cm para verificar la escala</label>
+        </form>
+
+        <p class="summary" id="sheet-summary" role="status"></p>
+        <div class="sheet-preview" id="sheet-preview"></div>
+        <button type="button" class="primary" id="download-pdf" disabled>Descargar PDF</button>
+
+        <details class="help">
+          <summary>¿PNG o PDF? ¿Cuál uso?</summary>
+          <p>
+            <strong>PNG → Cricut Print Then Cut.</strong> Súbelo a Design Space como imagen <em>Print Then Cut</em>.
+            Revisa que ancho y alto sean exactamente el tamaño elegido (si no, escríbelo a mano), duplica las copias que
+            necesites e imprime desde Design Space. Design Space imprime las marcas que lee el sensor y agrega su propio
+            sangrado, por eso el PNG no lo lleva: su borde es la línea de corte.
+          </p>
+          <p>
+            <strong>PDF → hoja completa.</strong> Acomoda todas tus figuras para aprovechar el papel. La Cricut
+            <em>no</em> puede leer esta hoja para cortar sola, porque no lleva las marcas del sensor de Design Space:
+            úsala si recortas a mano (tijera, perforadora) o si alineas el corte por tu cuenta.
+          </p>
+          <p>
+            <strong>Al imprimir el PDF</strong> elige escala 100 % o “tamaño real”, nunca “ajustar a la página”, y mide la
+            barra de 5 cm con una regla.
+          </p>
+          <p>
+            <strong>Sangrado:</strong> imprime un poco de imagen por fuera de la línea de corte para que, si el corte se
+            desvía, no quede un borde blanco. Activa la línea de corte para ver dónde va el tamaño exacto.
+          </p>
+        </details>
+      </section>
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
