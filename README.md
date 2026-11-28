@@ -1,4 +1,4 @@
-# ImageResizer4Printing
+# ImageResizer4Printing - App
 
 Aplicación web, solo frontend, para recortar fotos en figuras de tamaño exacto (por ahora, círculos) y luego imprimirlas y cortarlas con Cricut.
 
