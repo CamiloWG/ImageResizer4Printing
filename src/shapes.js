@@ -1,7 +1,5 @@
-// Figuras de recorte. Cada figura sabe dibujar su contorno en Canvas y en PDF.
-// Para agregar una figura nueva (cuadrado, corazón…) basta con añadir una entrada aquí.
+// Figuras de recorte. Cada figura sabe dibujar su contorno en Canvas, PDF y SVG.
 
-// Constante para aproximar un cuarto de círculo con una curva Bézier cúbica.
 const KAPPA = 0.5522847498307936;
 
 function fmt(n) {
@@ -11,10 +9,9 @@ function fmt(n) {
 export const SHAPES = {
   circle: {
     label: 'Círculo',
-    // El tresbolillo (filas desplazadas) solo es válido para figuras circulares.
     allowsHexPacking: true,
 
-    /** Agrega el contorno como subtrazo nuevo. No llama a beginPath: eso lo decide quien dibuja. */
+    /** Agrega el contorno como subtrazo nuevo en Canvas. */
     canvasPath(ctx, x, y, w, h) {
       ctx.moveTo(x + w, y + h / 2);
       ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
@@ -36,13 +33,23 @@ export const SHAPES = {
         'h',
       ].join('\n');
     },
-    /** Elemento SVG de corte. Recibe coordenadas y medidas en las unidades del viewBox (pt). */
-    svgElement(cx, cy, w, h) {
-      return `<ellipse cx="${fmt(cx)}" cy="${fmt(cy)}" rx="${fmt(w / 2)}" ry="${fmt(h / 2)}" fill="none" stroke="#ff3d7f" stroke-width="0.75" />`;
+
+    /** Subtrazo SVG en curvas Bézier cúbicas. (cx, cy) es el centro en puntos del viewBox. */
+    svgPath(cx, cy, w, h) {
+      const rx = w / 2;
+      const ry = h / 2;
+      const kx = rx * KAPPA;
+      const ky = ry * KAPPA;
+      return [
+        `M ${fmt(cx + rx)} ${fmt(cy)}`,
+        `C ${fmt(cx + rx)} ${fmt(cy + ky)} ${fmt(cx + kx)} ${fmt(cy + ry)} ${fmt(cx)} ${fmt(cy + ry)}`,
+        `C ${fmt(cx - kx)} ${fmt(cy + ry)} ${fmt(cx - rx)} ${fmt(cy + ky)} ${fmt(cx - rx)} ${fmt(cy)}`,
+        `C ${fmt(cx - rx)} ${fmt(cy - ky)} ${fmt(cx - kx)} ${fmt(cy - ry)} ${fmt(cx)} ${fmt(cy - ry)}`,
+        `C ${fmt(cx + kx)} ${fmt(cy - ry)} ${fmt(cx + rx)} ${fmt(cy - ky)} ${fmt(cx + rx)} ${fmt(cy)}`,
+        'Z',
+      ].join(' ');
     },
   },
 };
-
-
 
 export const DEFAULT_SHAPE = 'circle';

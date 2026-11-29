@@ -1,6 +1,4 @@
 // Generador mínimo de PDF, sin dependencias.
-// Solo hace lo que la app necesita: imágenes JPEG recortadas con un contorno,
-// líneas guía y una barra de verificación con texto en Helvetica.
 
 import { PT_PER_MM } from './units.js';
 
@@ -10,12 +8,11 @@ function ascii(str) {
   return encoder.encode(str);
 }
 
-/** Texto para fuentes estándar con WinAnsiEncoding (cubre español: á é í ó ú ñ ü ¿ ¡). */
 function latin1(str) {
   const bytes = new Uint8Array(str.length);
   for (let i = 0; i < str.length; i++) {
     const code = str.charCodeAt(i);
-    bytes[i] = code < 256 ? code : 0x3f; // '?' para lo que no existe en Latin-1
+    bytes[i] = code < 256 ? code : 0x3f;
   }
   return bytes;
 }
@@ -86,18 +83,43 @@ class PdfWriter {
   }
 }
 
-/**
- * @param {object} params
- * @param {number} params.pageWidth  mm
- * @param {number} params.pageHeight mm
- * @param {number} params.margin     mm
- * @param {Map<string, {jpeg: Uint8Array, widthPx: number, heightPx: number}>} params.images
- * @param {Array<Array<{imageKey: string, cx: number, cy: number, outer: number, cut: number,
- *          shape: {pdfPath: Function}}>>} params.pages  posiciones en mm, origen arriba a la izquierda
- * @param {boolean} [params.cutGuide]        dibuja la línea de corte
- * @param {boolean} [params.verificationBar] dibuja una barra de 5 cm en el margen superior
- * @returns {Uint8Array}
- */
+/** Dibuja un recuadro de recorte con tijera + marca negra en (0,0) + 4 escuadras azules de verificación. */
+function pushAlignmentBoxOps(ops, H, { x, y, width, height, cutArea, armMm = 3, cornerMm = 4.5 }) {
+  const toPt = (mm) => mm * PT_PER_MM;
+  const sx = toPt(x);
+  const sy = H - toPt(y + height);
+  const sw = toPt(width);
+  const sh = toPt(height);
+  const topY = H - toPt(y);
+  const corner = toPt(cornerMm);
+
+  ops.push(
+    'q',
+    '0.45 G 0.5 w [3.5 2.5] 0 d',
+    `${fmt(sx)} ${fmt(sy)} ${fmt(sw)} ${fmt(sh)} re S`,
+    '[] 0 d 0 G 1.1 w',
+    `${fmt(sx)} ${fmt(topY - corner)} m ${fmt(sx)} ${fmt(topY)} l ${fmt(sx + corner)} ${fmt(topY)} l S`,
+    'Q',
+  );
+
+  if (cutArea) {
+    const ax0 = toPt(cutArea.left);
+    const ax1 = toPt(cutArea.left + cutArea.width);
+    const ayTop = H - toPt(cutArea.top);
+    const ayBot = H - toPt(cutArea.top + cutArea.height);
+    const arm = toPt(armMm);
+    ops.push(
+      'q',
+      '0 0.44 0.95 RG 0.55 w',
+      `${fmt(ax0)} ${fmt(ayTop - arm)} m ${fmt(ax0)} ${fmt(ayTop)} l ${fmt(ax0 + arm)} ${fmt(ayTop)} l S`,
+      `${fmt(ax1 - arm)} ${fmt(ayTop)} m ${fmt(ax1)} ${fmt(ayTop)} l ${fmt(ax1)} ${fmt(ayTop - arm)} l S`,
+      `${fmt(ax0)} ${fmt(ayBot + arm)} m ${fmt(ax0)} ${fmt(ayBot)} l ${fmt(ax0 + arm)} ${fmt(ayBot)} l S`,
+      `${fmt(ax1 - arm)} ${fmt(ayBot)} m ${fmt(ax1)} ${fmt(ayBot)} l ${fmt(ax1)} ${fmt(ayBot + arm)} l S`,
+      'Q',
+    );
+  }
+}
+
 export function createSheetPdf({
   pageWidth,
   pageHeight,
@@ -133,6 +155,8 @@ export function createSheetPdf({
 
   const pageIds = pages.map((placements, pageIndex) => {
     const ops = [];
+    const textParts = [];
+
     for (const p of placements) {
       const img = imageIds.get(p.imageKey);
       if (!img) throw new Error(`Imagen sin datos para el PDF: ${p.imageKey}`);
@@ -151,59 +175,57 @@ export function createSheetPdf({
         const cut = toPt(p.cut);
         ops.push('q', '0.55 G 0.3 w', p.shape.pdfPath(cx, cy, cut, cut), 'S', 'Q');
       }
+
+      // Recuadro individual por imagen (modo 1 a 1)
+      if (p.tile) {
+        const tx = p.cx - p.tile.size / 2;
+        const ty = p.cy - p.tile.size / 2;
+        pushAlignmentBoxOps(ops, H, {
+          x: tx,
+          y: ty,
+          width: p.tile.size,
+          height: p.tile.size,
+          armMm: 2.2,
+          cornerMm: 3.8,
+          cutArea: {
+            left: tx + p.tile.inset,
+            top: ty + p.tile.inset,
+            width: p.tile.cutAreaSize,
+            height: p.tile.cutAreaSize,
+          },
+        });
+        const cmStr = Number((p.cut / 10).toFixed(2));
+        const label = p.tile.size >= 24 ? `${cmStr} cm - (0,0)` : '(0,0)';
+        textParts.push({
+          text: label,
+          sizePt: 5.5,
+          x: toPt(tx + 4.5),
+          y: H - toPt(ty + 2.2),
+        });
+      }
     }
 
-    const textParts = [];
-
+    // Recuadro por tira completa (modo tiras)
     const pageStrips = strips[pageIndex] ?? [];
     for (const s of pageStrips) {
-      const sx = toPt(s.x);
-      const sy = H - toPt(s.y + s.height);
-      const sw = toPt(s.width);
-      const sh = toPt(s.height);
-      const topY = H - toPt(s.y);
-
-      // 1. Borde exterior punteado (tamaño del tapete para recortar con tijera y pegar en (0,0))
-      ops.push(
-        'q',
-        '0.45 G 0.5 w [4 3] 0 d',
-        `${fmt(sx)} ${fmt(sy)} ${fmt(sw)} ${fmt(sh)} re S`,
-        '[] 0 d 0 G 1.2 w',
-        `${fmt(sx)} ${fmt(topY - toPt(5))} m ${fmt(sx)} ${fmt(topY)} l ${fmt(sx + toPt(5))} ${fmt(topY)} l S`,
-        'Q',
-      );
-
-      // 2. Escuadras azules en las 4 esquinas exactas de `cutArea` (coinciden 1:1 con el rectángulo azul del SVG)
-      if (s.cutArea) {
-        const ax0 = toPt(s.cutArea.left);
-        const ax1 = toPt(s.cutArea.left + s.cutArea.width);
-        const ayTop = H - toPt(s.cutArea.top);
-        const ayBot = H - toPt(s.cutArea.top + s.cutArea.height);
-        const arm = toPt(4);
-        ops.push(
-          'q',
-          '0 0.44 0.95 RG 0.6 w',
-          // Superior izquierda
-          `${fmt(ax0)} ${fmt(ayTop - arm)} m ${fmt(ax0)} ${fmt(ayTop)} l ${fmt(ax0 + arm)} ${fmt(ayTop)} l S`,
-          // Superior derecha
-          `${fmt(ax1 - arm)} ${fmt(ayTop)} m ${fmt(ax1)} ${fmt(ayTop)} l ${fmt(ax1)} ${fmt(ayTop - arm)} l S`,
-          // Inferior izquierda
-          `${fmt(ax0)} ${fmt(ayBot + arm)} m ${fmt(ax0)} ${fmt(ayBot)} l ${fmt(ax0 + arm)} ${fmt(ayBot)} l S`,
-          // Inferior derecha
-          `${fmt(ax1 - arm)} ${fmt(ayBot)} m ${fmt(ax1)} ${fmt(ayBot)} l ${fmt(ax1)} ${fmt(ayBot + arm)} l S`,
-          'Q',
-        );
-      }
-
+      pushAlignmentBoxOps(ops, H, {
+        x: s.x,
+        y: s.y,
+        width: s.width,
+        height: s.height,
+        armMm: 4,
+        cornerMm: 5,
+        cutArea: s.cutArea,
+      });
       textParts.push({
         text: `Tira ${s.index + 1}: recorta el borde punteado y pega la esquina negra en (0,0) del tapete`,
-        x: sx + toPt(6),
-        y: topY - toPt(2.3),
+        sizePt: 6.5,
+        x: toPt(s.x + 6),
+        y: H - toPt(s.y + 2.3),
       });
     }
 
     if (verificationBar) {
-      // Barra de 50 mm centrada verticalmente 4 mm por encima del área útil.
       const x0 = toPt(margin);
       const x1 = toPt(margin + 50);
       const y = H - toPt(margin - 4);
@@ -218,6 +240,7 @@ export function createSheetPdf({
       );
       textParts.push({
         text: 'Esta barra debe medir 5 cm. Si no, imprime al 100 % / tamaño real.',
+        sizePt: 7,
         x: x1 + toPt(3),
         y: y - 2.5,
       });
@@ -225,7 +248,7 @@ export function createSheetPdf({
 
     const contentChunks = [ascii(ops.join('\n') + '\n')];
     for (const t of textParts) {
-      contentChunks.push(ascii(`BT /F1 7 Tf 0 g ${fmt(t.x)} ${fmt(t.y)} Td `));
+      contentChunks.push(ascii(`BT /F1 ${fmt(t.sizePt ?? 7)} Tf 0 g ${fmt(t.x)} ${fmt(t.y)} Td `));
       contentChunks.push(latin1(pdfString(t.text)));
       contentChunks.push(ascii(' Tj ET\n'));
     }

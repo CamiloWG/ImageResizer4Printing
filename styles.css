@@ -595,3 +595,20 @@ button.secondary-action {
   stroke-width: 0.7;
   stroke-dasharray: 2.5 1.5;
 }
+
+button.secondary-action {
+  width: 100%;
+  margin-top: 8px;
+  padding: 9px 14px;
+  font-weight: 600;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sheet-strip,
+.sheet-tile {
+  fill: none;
+  stroke: #c2185b;
+  stroke-width: 0.6;
+  stroke-dasharray: 2 1.5;
+}

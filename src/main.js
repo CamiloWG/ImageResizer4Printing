@@ -1,30 +1,28 @@
 import { CropEditor, clampView, MIN_ZOOM, MAX_ZOOM } from './editor.js';
-import { layoutSheet } from './layout.js';
+import { layoutSheet, computeTileSpec } from './layout.js';
 import { createSheetPdf } from './pdf.js';
 import { setPngDpi } from './png-dpi.js';
 import { renderForPng, renderForPdf, renderThumbnail, canvasToBlob } from './render.js';
 import { SHAPES, DEFAULT_SHAPE } from './shapes.js';
-import { createStripSvg } from './svg-export.js';
+import { createStripSvg, createTileSvg } from './svg-export.js';
 import { PAPER_SIZES, CRICUT_MATS, EXPORT_DPI, mmToInches, mmToPx, effectiveDpi } from './units.js';
 
 const STORAGE_KEY = 'recorte-cricut:ajustes:v1';
 const SIZE_PRESETS_CM = [2.5, 3, 4, 5, 6, 7, 8, 10];
-// La barra de verificación se dibuja dentro del margen superior y necesita este espacio.
 const MIN_MARGIN_FOR_BAR_MM = 7;
-// Umbrales orientativos de resolución efectiva para fotos impresas.
 const DPI_GOOD = 240;
 const DPI_OK = 150;
 
 const DEFAULTS = {
   sheet: {
     paper: 'letter',
+    mat: 'none',
     marginMm: 10,
     gapMm: 3,
     bleedMm: 0,
     mode: 'auto',
     cutGuide: false,
     verificationBar: true,
-    mat: 'none'
   },
   safeMm: 2,
   lastSizeMm: 50,
@@ -57,6 +55,7 @@ const els = {
   quality: $('quality'),
   downloadPng: $('download-png'),
   sheetForm: $('sheet-form'),
+  mat: $('mat'),
   paper: $('paper'),
   margin: $('margin'),
   gap: $('gap'),
@@ -67,9 +66,8 @@ const els = {
   summary: $('sheet-summary'),
   preview: $('sheet-preview'),
   downloadPdf: $('download-pdf'),
+  downloadSvg: $('download-svg'),
   toast: $('toast'),
-  mat: $('mat'),
-  downloadSvg: $('download-svg')
 };
 
 const editor = new CropEditor(els.editorCanvas, {
@@ -79,7 +77,7 @@ const editor = new CropEditor(els.editorCanvas, {
   },
 });
 
-/* ---------- Ajustes persistentes (solo comodidad; si falla, se usan los valores por defecto) ---------- */
+/* ---------- Ajustes persistentes ---------- */
 
 function loadSettings() {
   const fresh = structuredClone(DEFAULTS);
@@ -88,8 +86,8 @@ function loadSettings() {
     if (!parsed) return fresh;
     const sheet = { ...fresh.sheet, ...parsed.sheet };
     if (!PAPER_SIZES[sheet.paper]) sheet.paper = fresh.sheet.paper;
-    if (!['auto', 'grid'].includes(sheet.mode)) sheet.mode = fresh.sheet.mode;
     if (!CRICUT_MATS[sheet.mat]) sheet.mat = fresh.sheet.mat;
+    if (!['auto', 'grid'].includes(sheet.mode)) sheet.mode = fresh.sheet.mode;
     sheet.marginMm = toNumber(sheet.marginMm, fresh.sheet.marginMm, 0, 40);
     sheet.gapMm = toNumber(sheet.gapMm, fresh.sheet.gapMm, 0, 30);
     sheet.bleedMm = toNumber(sheet.bleedMm, fresh.sheet.bleedMm, 0, 5);
@@ -112,7 +110,7 @@ function saveSettings() {
       JSON.stringify({ sheet: state.sheet, safeMm: state.safeMm, lastSizeMm: state.lastSizeMm }),
     );
   } catch {
-    /* almacenamiento no disponible: no pasa nada */
+    /* almacenamiento no disponible */
   }
 }
 
@@ -262,7 +260,7 @@ function removeItem(id) {
   updateSheet();
 }
 
-/* ---------- Miniaturas (se regeneran con retraso mientras se edita) ---------- */
+/* ---------- Miniaturas ---------- */
 
 async function refreshThumbnail(item) {
   const blob = await canvasToBlob(renderThumbnail(item), 'image/png');
@@ -304,6 +302,7 @@ const ITEM_TEMPLATE = `
   <div class="item-actions">
     <button type="button" data-action="fill" title="Agrega copias de esta imagen hasta llenar la última hoja">Llenar hoja</button>
     <button type="button" data-action="png" title="Descargar PNG a 300 DPI para Print Then Cut">PNG</button>
+    <button type="button" data-action="svg" title="Descargar SVG de corte individual para Cricut Joy">SVG Joy</button>
     <button type="button" data-action="remove" class="danger" aria-label="Quitar imagen">✕</button>
   </div>`;
 
@@ -345,13 +344,14 @@ function selectItem(id) {
   refreshEditor();
 }
 
-/** Agrega copias de `item` mientras no haga falta una hoja nueva. */
 function fillLastPage(item) {
-  const pagesNow = Math.max(1, computeLayout().result.pages.length);
+  const initial = computeLayout().result;
+  const pagesNow = Math.max(1, initial.pages.length);
   const start = item.copies;
   while (item.copies < 999) {
     item.copies += 1;
-    if (computeLayout().result.pages.length > pagesNow) {
+    const next = computeLayout().result;
+    if (next.oversize.some((fid) => itemIdOf(fid) === item.id) || next.pages.length > pagesNow) {
       item.copies -= 1;
       break;
     }
@@ -369,6 +369,7 @@ els.list.addEventListener('click', (e) => {
   const action = e.target.closest('[data-action]')?.dataset.action;
   if (action === 'remove') return removeItem(item.id);
   if (action === 'png') return downloadPng(item);
+  if (action === 'svg') return downloadItemTileSvg(item);
   if (action === 'fill') return fillLastPage(item);
   if (e.target.closest('input, label')) return;
   selectItem(item.id);
@@ -507,16 +508,14 @@ els.downloadPng.addEventListener('click', () => {
 
 /* ---------- Hoja ---------- */
 
-els.paper.append(
-  ...Object.entries(PAPER_SIZES).map(([key, paper]) => new Option(paper.label, key)),
-);
-
-els.mat.append(
-  ...Object.entries(CRICUT_MATS).map(([key, mat]) => new Option(mat.label, key)),
-);
+if (els.mat) {
+  els.mat.append(...Object.entries(CRICUT_MATS).map(([key, mat]) => new Option(mat.label, key)));
+}
+els.paper.append(...Object.entries(PAPER_SIZES).map(([key, paper]) => new Option(paper.label, key)));
 
 function syncSheetForm() {
   const s = state.sheet;
+  if (els.mat) els.mat.value = s.mat;
   els.paper.value = s.paper;
   els.margin.value = String(s.marginMm);
   els.gap.value = String(s.gapMm);
@@ -524,11 +523,14 @@ function syncSheetForm() {
   els.mode.value = s.mode;
   els.cutGuide.checked = s.cutGuide;
   els.verificationBar.checked = s.verificationBar;
-  els.mat.value = s.mat;
 }
 
 function readSheetForm() {
   const s = state.sheet;
+  const prevMat = s.mat;
+  if (els.mat && CRICUT_MATS[els.mat.value]) {
+    s.mat = els.mat.value;
+  }
   s.paper = PAPER_SIZES[els.paper.value] ? els.paper.value : s.paper;
   s.marginMm = toNumber(els.margin.value, s.marginMm, 0, 40);
   s.gapMm = toNumber(els.gap.value, s.gapMm, 0, 30);
@@ -537,14 +539,12 @@ function readSheetForm() {
   s.cutGuide = els.cutGuide.checked;
   s.verificationBar = els.verificationBar.checked;
 
-  const prevMat = s.mat;
-  s.mat = CRICUT_MATS[els.mat.value] ? els.mat.value : s.mat;
   if (prevMat === 'none' && s.mat !== 'none' && s.bleedMm === 0) {
     s.bleedMm = 1.5;
     els.bleed.value = '1.5';
     s.cutGuide = false;
     els.cutGuide.checked = false;
-    toast('Modo Cricut Joy: se activó 1.5 mm de sangrado para compensar tolerancias del tapete.');
+    toast('Modo Cricut Joy: se activó 1.5 mm de sangrado para evitar bordes blancos al cortar.');
   }
 }
 
@@ -558,6 +558,7 @@ els.sheetForm.addEventListener('submit', (e) => e.preventDefault());
 
 function computeLayout() {
   const paper = PAPER_SIZES[state.sheet.paper];
+  const mat = CRICUT_MATS[state.sheet.mat];
   const figures = [];
   for (const item of state.items) {
     for (let n = 0; n < item.copies; n++) {
@@ -571,15 +572,15 @@ function computeLayout() {
     gap: state.sheet.gapMm,
     bleed: state.sheet.bleedMm,
     mode: state.sheet.mode,
-    mat: CRICUT_MATS[state.sheet.mat]
+    mat,
   });
-  return { paper, result };
+  return { paper, mat, result };
 }
 
 const itemIdOf = (figureId) => figureId.split('|')[0];
 
 function updateSheet() {
-  const { paper, result } = computeLayout();
+  const { paper, mat, result } = computeLayout();
   const total = result.pages.reduce((sum, p) => sum + p.length, 0);
   const notes = [];
 
@@ -587,29 +588,38 @@ function updateSheet() {
     notes.push(state.items.length ? 'No hay copias para acomodar.' : 'Sube imágenes para ver cómo quedan en la hoja.');
   } else {
     const perPage = result.pages.length > 1 ? ` (${result.pages.map((p) => p.length).join(' + ')})` : '';
-    const strategy = result.strategy === 'hex' ? ' · acomodo en tresbolillo' : '';
+    let modeNote = '';
+    if (mat.mode === 'tile') modeNote = ' · con recuadro individual 1 a 1';
+    else if (mat.mode === 'strip') modeNote = ' · acomodo en tiras Joy';
+    else if (result.strategy === 'hex') modeNote = ' · acomodo en tresbolillo';
+
     notes.push(
       `${total} ${total === 1 ? 'figura' : 'figuras'} en ${result.pages.length} ${
         result.pages.length === 1 ? 'hoja' : 'hojas'
-      }${perPage}${strategy}.`,
+      }${perPage}${modeNote}.`,
     );
   }
 
   const oversizeNames = [...new Set(result.oversize.map(itemIdOf))].map((id) => `“${itemById(id)?.name}”`);
   if (oversizeNames.length) {
-    notes.push(`No caben en la hoja con estos márgenes: ${oversizeNames.join(', ')}.`);
+    const target = mat.mode !== 'none' ? 'en el tapete Cricut Joy o en la hoja' : 'en la hoja con estos márgenes';
+    notes.push(`No caben ${target}: ${oversizeNames.join(', ')}.`);
   }
   if (state.sheet.verificationBar && state.sheet.marginMm < MIN_MARGIN_FOR_BAR_MM) {
     notes.push(`La barra de 5 cm necesita un margen de al menos ${MIN_MARGIN_FOR_BAR_MM} mm; no se incluirá.`);
   }
 
-  const isMatMode = state.sheet.mat !== 'none';
-  els.downloadSvg.hidden = !isMatMode;
-  els.downloadSvg.disabled = total === 0;
-
   els.summary.textContent = notes.join(' ');
   els.summary.classList.toggle('warn', oversizeNames.length > 0);
   els.downloadPdf.disabled = total === 0;
+
+  if (els.downloadSvg) {
+    els.downloadSvg.hidden = mat.mode === 'none';
+    els.downloadSvg.disabled = total === 0;
+    els.downloadSvg.textContent =
+      mat.mode === 'tile' ? 'Descargar SVG individuales de corte' : 'Descargar SVG de corte por tiras';
+  }
+
   renderPreview(paper, result);
 }
 
@@ -638,6 +648,17 @@ function renderPreview(paper, result) {
     }
     for (const p of page) {
       const item = itemById(itemIdOf(p.id));
+      if (p.tile) {
+        root.append(
+          svg('rect', {
+            x: p.cx - p.tile.size / 2,
+            y: p.cy - p.tile.size / 2,
+            width: p.tile.size,
+            height: p.tile.size,
+            class: 'sheet-tile',
+          }),
+        );
+      }
       if (bleedMm > 0) root.append(svg('circle', { cx: p.cx, cy: p.cy, r: p.footprint / 2, class: 'sheet-bleed' }));
       const image = svg('image', { x: p.cx - p.size / 2, y: p.cy - p.size / 2, width: p.size, height: p.size });
       image.setAttribute('href', item.thumbUrl ?? '');
@@ -666,14 +687,86 @@ async function downloadPng(item) {
   }
 }
 
+function downloadItemTileSvg(item) {
+  const tile = computeTileSpec(item.sizeMm, state.sheet.bleedMm, CRICUT_MATS['joy-tile']);
+  if (!tile) {
+    toast('Esta medida excede el ancho del tapete de Cricut Joy (máximo ~10.5 cm).');
+    return;
+  }
+  const cm = String(Number((item.sizeMm / 10).toFixed(2)));
+  const svgText = createTileSvg({ tile, cut: item.sizeMm, shape: SHAPES[item.shape] });
+  downloadBlob(new Blob([svgText], { type: 'image/svg+xml' }), `${fileSafe(item.name)}-${cm}cm-joy.svg`);
+  if (state.sheet.mat !== 'joy-tile') {
+    toast('SVG individual descargado. Recuerda elegir “Recuadro individual por imagen” antes de bajar el PDF.');
+  } else {
+    toast(`SVG individual de “${item.name}” (${cm} cm) listo para Design Space.`);
+  }
+}
+
 els.downloadAllPng.addEventListener('click', async () => {
   els.downloadAllPng.disabled = true;
   for (const item of state.items) {
     await downloadPng(item);
-    // Pausa breve: algunos navegadores bloquean descargas seguidas sin espacio entre ellas.
     await new Promise((r) => setTimeout(r, 350));
   }
   els.downloadAllPng.disabled = state.items.length === 0;
+});
+
+els.downloadSvg?.addEventListener('click', async () => {
+  const { mat, result } = computeLayout();
+  if (!result.pages.length) return;
+  const stamp = timestamp();
+
+  if (mat.mode === 'tile') {
+    // Genera un SVG por cada combinación única (figura + tamaño) presente en las hojas.
+    const uniqueSpecs = new Map();
+    for (const p of result.pages.flat()) {
+      const item = itemById(itemIdOf(p.id));
+      const key = `${item.shape}|${p.size.toFixed(3)}`;
+      if (!uniqueSpecs.has(key)) {
+        uniqueSpecs.set(key, { shapeKey: item.shape, shape: SHAPES[item.shape], cut: p.size, tile: p.tile });
+      }
+    }
+
+    const labels = [];
+    for (const spec of uniqueSpecs.values()) {
+      const cm = String(Number((spec.cut / 10).toFixed(2)));
+      labels.push(`${cm} cm`);
+      const svgText = createTileSvg({ tile: spec.tile, cut: spec.cut, shape: spec.shape });
+      downloadBlob(
+        new Blob([svgText], { type: 'image/svg+xml' }),
+        `corte-joy-${spec.shapeKey}-${cm}cm-${stamp}.svg`,
+      );
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    toast(
+      `SVG listo (${uniqueSpecs.size}): ${labels.join(', ')}. Sube el archivo a Design Space y úsalo para recortar cada recuadro de esa medida en (0,0).`,
+    );
+    return;
+  }
+
+  if (mat.mode === 'strip' && result.stripsPerPage?.length) {
+    let count = 0;
+    for (let pIdx = 0; pIdx < result.stripsPerPage.length; pIdx++) {
+      for (const strip of result.stripsPerPage[pIdx]) {
+        count++;
+        const placements = strip.placements.map((p) => ({
+          cx: p.cx,
+          cy: p.cy,
+          cut: p.size,
+          shape: SHAPES[itemById(itemIdOf(p.id)).shape],
+        }));
+        const svgText = createStripSvg(strip, placements);
+        const suffix =
+          result.pages.length === 1 && result.stripsPerPage[0].length === 1
+            ? ''
+            : `-hoja${pIdx + 1}-tira${strip.index + 1}`;
+        downloadBlob(new Blob([svgText], { type: 'image/svg+xml' }), `corte-joy${suffix}-${stamp}.svg`);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    toast(`SVG de tiras listo (${count}). Súbelo a Design Space y corta directo en el tapete.`);
+  }
 });
 
 els.downloadPdf.addEventListener('click', async () => {
@@ -692,7 +785,15 @@ els.downloadPdf.addEventListener('click', async () => {
     const pages = result.pages.map((page) =>
       page.map((p) => {
         const id = itemIdOf(p.id);
-        return { imageKey: id, cx: p.cx, cy: p.cy, outer: p.footprint, cut: p.size, shape: SHAPES[itemById(id).shape] };
+        return {
+          imageKey: id,
+          cx: p.cx,
+          cy: p.cy,
+          outer: p.footprint,
+          cut: p.size,
+          tile: p.tile ?? null,
+          shape: SHAPES[itemById(id).shape],
+        };
       }),
     );
     const bytes = createSheetPdf({
@@ -701,9 +802,9 @@ els.downloadPdf.addEventListener('click', async () => {
       margin: state.sheet.marginMm,
       images,
       pages,
+      strips: result.stripsPerPage ?? [],
       cutGuide: state.sheet.cutGuide,
       verificationBar: state.sheet.verificationBar && state.sheet.marginMm >= MIN_MARGIN_FOR_BAR_MM,
-      strips: result.stripsPerPage ?? []
     });
     downloadBlob(new Blob([bytes], { type: 'application/pdf' }), `hoja-${state.sheet.paper}-${timestamp()}.pdf`);
     toast('PDF listo. Imprímelo al 100 % / tamaño real y mide la barra de 5 cm.');
@@ -714,36 +815,6 @@ els.downloadPdf.addEventListener('click', async () => {
     els.downloadPdf.textContent = label;
     els.downloadPdf.disabled = false;
   }
-});
-
-els.downloadSvg.addEventListener('click', async () => {
-  const { result } = computeLayout();
-  if (!result.stripsPerPage?.length) return;
-  const stamp = timestamp();
-
-  // Si todas las tiras tienen exactamente la misma distribución, podríamos bajar solo una,
-  // pero exportar cada tira única evita errores si la última hoja lleva menos copias.
-  let count = 0;
-  for (let pIdx = 0; pIdx < result.stripsPerPage.length; pIdx++) {
-    for (const strip of result.stripsPerPage[pIdx]) {
-      count++;
-      const placements = strip.placements.map((p) => ({
-        cx: p.cx,
-        cy: p.cy,
-        cut: p.size,
-        shape: SHAPES[itemById(itemIdOf(p.id)).shape],
-      }));
-      const svgText = createStripSvg(strip, placements);
-      const suffix = result.pages.length === 1 && result.stripsPerPage[0].length === 1
-        ? ''
-        : `-hoja${pIdx + 1}-tira${strip.index + 1}`;
-      downloadBlob(new Blob([svgText], { type: 'image/svg+xml' }), `corte-joy${suffix}-${stamp}.svg`);
-      await new Promise((r) => setTimeout(r, 250));
-    }
-  }
-  toast(
-    `SVG listo (${count}). En Design Space: sube el SVG, NO ocultes el cuadro azul (déjalo en Corte o Pluma) y pulsa "Adjuntar" (Attach).`,
-  );
 });
 
 /* ---------- Subir: botón, arrastrar y pegar ---------- */
