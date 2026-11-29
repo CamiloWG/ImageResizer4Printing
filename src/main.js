@@ -22,6 +22,7 @@ const DEFAULTS = {
     bleedMm: 0,
     mode: 'auto',
     cutGuide: false,
+    imageBox: false,
     verificationBar: true,
   },
   safeMm: 2,
@@ -62,6 +63,7 @@ const els = {
   bleed: $('bleed'),
   mode: $('mode'),
   cutGuide: $('cut-guide'),
+  imageBox: $('image-box'),
   verificationBar: $('verification-bar'),
   summary: $('sheet-summary'),
   preview: $('sheet-preview'),
@@ -92,6 +94,7 @@ function loadSettings() {
     sheet.gapMm = toNumber(sheet.gapMm, fresh.sheet.gapMm, 0, 30);
     sheet.bleedMm = toNumber(sheet.bleedMm, fresh.sheet.bleedMm, 0, 5);
     sheet.cutGuide = sheet.cutGuide === true;
+    sheet.imageBox = sheet.imageBox === true;
     sheet.verificationBar = sheet.verificationBar !== false;
     return {
       sheet,
@@ -522,6 +525,7 @@ function syncSheetForm() {
   els.bleed.value = String(s.bleedMm);
   els.mode.value = s.mode;
   els.cutGuide.checked = s.cutGuide;
+  if (els.imageBox) els.imageBox.checked = s.imageBox;
   els.verificationBar.checked = s.verificationBar;
 }
 
@@ -537,6 +541,7 @@ function readSheetForm() {
   s.bleedMm = toNumber(els.bleed.value, s.bleedMm, 0, 5);
   s.mode = els.mode.value === 'grid' ? 'grid' : 'auto';
   s.cutGuide = els.cutGuide.checked;
+  if (els.imageBox) s.imageBox = els.imageBox.checked;
   s.verificationBar = els.verificationBar.checked;
 
   if (prevMat === 'none' && s.mat !== 'none' && s.bleedMm === 0) {
@@ -573,6 +578,7 @@ function computeLayout() {
     bleed: state.sheet.bleedMm,
     mode: state.sheet.mode,
     mat,
+    imageBox: state.sheet.imageBox,
   });
   return { paper, mat, result };
 }
@@ -631,7 +637,7 @@ function svg(tag, attrs) {
 }
 
 function renderPreview(paper, result) {
-  const { marginMm: m, bleedMm } = state.sheet;
+  const { marginMm: m, bleedMm, imageBox } = state.sheet;
   const sheets = result.pages.map((page, index) => {
     const root = svg('svg', {
       viewBox: `0 0 ${paper.width} ${paper.height}`,
@@ -656,6 +662,17 @@ function renderPreview(paper, result) {
             width: p.tile.size,
             height: p.tile.size,
             class: 'sheet-tile',
+          }),
+        );
+      }
+      if (imageBox) {
+        root.append(
+          svg('rect', {
+            x: p.cx - p.footprint / 2,
+            y: p.cy - p.footprint / 2,
+            width: p.footprint,
+            height: p.footprint,
+            class: 'sheet-box',
           }),
         );
       }
@@ -718,7 +735,6 @@ els.downloadSvg?.addEventListener('click', async () => {
   const stamp = timestamp();
 
   if (mat.mode === 'tile') {
-    // Genera un SVG por cada combinación única (figura + tamaño) presente en las hojas.
     const uniqueSpecs = new Map();
     for (const p of result.pages.flat()) {
       const item = itemById(itemIdOf(p.id));
@@ -804,6 +820,7 @@ els.downloadPdf.addEventListener('click', async () => {
       pages,
       strips: result.stripsPerPage ?? [],
       cutGuide: state.sheet.cutGuide,
+      imageBox: state.sheet.imageBox,
       verificationBar: state.sheet.verificationBar && state.sheet.marginMm >= MIN_MARGIN_FOR_BAR_MM,
     });
     downloadBlob(new Blob([bytes], { type: 'application/pdf' }), `hoja-${state.sheet.paper}-${timestamp()}.pdf`);

@@ -83,7 +83,6 @@ class PdfWriter {
   }
 }
 
-/** Dibuja un recuadro de recorte con tijera + marca negra en (0,0) + 4 escuadras azules de verificación. */
 function pushAlignmentBoxOps(ops, H, { x, y, width, height, cutArea, armMm = 3, cornerMm = 4.5 }) {
   const toPt = (mm) => mm * PT_PER_MM;
   const sx = toPt(x);
@@ -128,6 +127,7 @@ export function createSheetPdf({
   pages,
   strips = [],
   cutGuide = false,
+  imageBox = false,
   verificationBar = false,
 }) {
   const pdf = new PdfWriter();
@@ -175,8 +175,17 @@ export function createSheetPdf({
         const cut = toPt(p.cut);
         ops.push('q', '0.55 G 0.3 w', p.shape.pdfPath(cx, cy, cut, cut), 'S', 'Q');
       }
+      // Recuadro cuadrado pegado exactamente al borde de la imagen (outer × outer)
+      if (imageBox) {
+        ops.push(
+          'q',
+          '0.45 G 0.4 w [3 2] 0 d',
+          `${fmt(cx - outer / 2)} ${fmt(cy - outer / 2)} ${fmt(outer)} ${fmt(outer)} re S`,
+          'Q',
+        );
+      }
 
-      // Recuadro individual por imagen (modo 1 a 1)
+      // Recuadro con margen para esquina (0,0) (modo joy-tile)
       if (p.tile) {
         const tx = p.cx - p.tile.size / 2;
         const ty = p.cy - p.tile.size / 2;

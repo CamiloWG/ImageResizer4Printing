@@ -8,12 +8,10 @@ const DESIGN_SPACE_LIMIT_EPS_MM = 0.25;
 /**
  * Calcula las medidas del recuadro físico individual (`size`) y del área SVG (`cutAreaSize`)
  * para cortar una sola figura en el tapete de Cricut Joy pegando su esquina en (0,0).
- * Devuelve `null` si la figura excede el ancho máximo cortable del tapete.
  */
 export function computeTileSpec(cutMm, bleedMm, mat) {
   if (!mat || cutMm <= 0) return null;
   const inset = mat.inset ?? 0;
-  // Al menos 5 mm por lado para dejar margen blanco cómodo y separar los micro-pines de la figura.
   const idealPad = Math.max(5, bleedMm + 2);
   const minPad = Math.max(inset + 1, bleedMm + 0.5);
   const maxCard = (mat.maxCardWidth ?? Infinity) - DESIGN_SPACE_LIMIT_EPS_MM;
@@ -74,7 +72,7 @@ export function computeMatStrips({ pageWidth, pageHeight, margin, mat }) {
 /**
  * @param {Array<{id: string, size: number, allowsHex?: boolean}>} figures  size = medida de corte (mm)
  * @param {{pageWidth: number, pageHeight: number, margin: number, gap: number, bleed: number,
- *          mode: 'grid' | 'auto', mat?: object}} options
+ *          mode: 'grid' | 'auto', mat?: object, imageBox?: boolean}} options
  */
 export function layoutSheet(figures, options) {
   if (options.mat?.mode === 'tile') {
@@ -90,7 +88,8 @@ export function layoutSheet(figures, options) {
   const sorted = sortLargestFirst(fitting);
 
   const grid = shelfLayout(sorted, box, options);
-  if (options.mode !== 'auto' || sorted.length === 0) {
+  // Si `imageBox` está activo, usamos cuadrícula para que los recuadros cuadrados no se traslapen.
+  if (options.mode !== 'auto' || options.imageBox || sorted.length === 0) {
     return { pages: grid, stripsPerPage: null, oversize, strategy: 'grid' };
   }
 
@@ -98,13 +97,9 @@ export function layoutSheet(figures, options) {
   const better = compareLayouts(grouped.pages, grid) < 0;
   return better && grouped.usedHex
     ? { pages: grouped.pages, stripsPerPage: null, oversize, strategy: 'hex' }
-    : { pages: grouped.pages, stripsPerPage: null, oversize, strategy: 'grid' };
+    : { pages: grid, stripsPerPage: null, oversize, strategy: 'grid' };
 }
 
-/**
- * Modo recuadro individual (1 a 1): cada imagen ocupa un cuadrado `tile.size` en cuadrícula
- * para poder recortarse en línea recta sin invadir recuadros vecinos.
- */
 function layoutInTiles(figures, options) {
   const box = usableBox(options);
   const fitting = [];
@@ -153,6 +148,7 @@ function layoutInStrips(figures, stripTemplates, options) {
     gap: options.gap,
     bleed: options.bleed,
     mode: options.mode,
+    imageBox: options.imageBox,
   });
 
   const perSheet = stripTemplates.length;
@@ -218,7 +214,6 @@ function sortLargestFirst(figures) {
     .map(({ f }) => f);
 }
 
-/** Cuántas figuras de un tamaño caben en una hoja vacía, con la estrategia indicada. */
 export function capacityPerPage(size, options, hex = false) {
   const box = usableBox(options);
   const s = size + 2 * options.bleed;
