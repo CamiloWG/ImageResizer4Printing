@@ -98,7 +98,16 @@ class PdfWriter {
  * @param {boolean} [params.verificationBar] dibuja una barra de 5 cm en el margen superior
  * @returns {Uint8Array}
  */
-export function createSheetPdf({ pageWidth, pageHeight, margin, images, pages, cutGuide = false, verificationBar = false }) {
+export function createSheetPdf({
+  pageWidth,
+  pageHeight,
+  margin,
+  images,
+  pages,
+  strips = [],
+  cutGuide = false,
+  verificationBar = false,
+}) {
   const pdf = new PdfWriter();
   const catalogId = pdf.reserve();
   const pagesId = pdf.reserve();
@@ -122,7 +131,7 @@ export function createSheetPdf({ pageWidth, pageHeight, margin, images, pages, c
   const xobjects = [...imageIds.values()].map(({ id, name }) => `/${name} ${id} 0 R`).join(' ');
   const resources = `<< /Font << /F1 ${fontId} 0 R >> /XObject << ${xobjects} >> >>`;
 
-  const pageIds = pages.map((placements) => {
+  const pageIds = pages.map((placements, pageIndex) => {
     const ops = [];
     for (const p of placements) {
       const img = imageIds.get(p.imageKey);
@@ -145,6 +154,30 @@ export function createSheetPdf({ pageWidth, pageHeight, margin, images, pages, c
     }
 
     const textParts = [];
+
+    const pageStrips = strips[pageIndex] ?? [];
+    for (const s of pageStrips) {
+      const sx = toPt(s.x);
+      const sy = H - toPt(s.y + s.height);
+      const sw = toPt(s.width);
+      const sh = toPt(s.height);
+      const topY = H - toPt(s.y);
+      // Rectángulo punteado para recortar con tijera/guillotina y marca sólida en la esquina (0,0)
+      ops.push(
+        'q',
+        '0.35 G 0.5 w [4 3] 0 d',
+        `${fmt(sx)} ${fmt(sy)} ${fmt(sw)} ${fmt(sh)} re S`,
+        '[] 0 d 0 G 1.2 w',
+        `${fmt(sx)} ${fmt(topY - toPt(5))} m ${fmt(sx)} ${fmt(topY)} l ${fmt(sx + toPt(5))} ${fmt(topY)} l S`,
+        'Q',
+      );
+      textParts.push({
+        text: `Tira ${s.index + 1} (${Math.round(s.width)}x${Math.round(s.height)} mm) - Recorta el borde punteado y pega esta esquina en (0,0) del tapete`,
+        x: sx + toPt(2),
+        y: topY - toPt(2.8),
+      });
+    }
+
     if (verificationBar) {
       // Barra de 50 mm centrada verticalmente 4 mm por encima del área útil.
       const x0 = toPt(margin);

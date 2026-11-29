@@ -36,7 +36,13 @@ export const SHAPES = {
         'h',
       ].join('\n');
     },
+    /** Elemento SVG de corte. (cx, cy) y medidas en mm. */
+    svgElement(cx, cy, w, h) {
+      return `<ellipse cx="${fmt(cx)}" cy="${fmt(cy)}" rx="${fmt(w / 2)}" ry="${fmt(h / 2)}" fill="none" stroke="#ff3d7f" stroke-width="0.3" />`;
+    },
   },
 };
+
+
 
 export const DEFAULT_SHAPE = 'circle';

@@ -4,7 +4,8 @@ import { createSheetPdf } from './pdf.js';
 import { setPngDpi } from './png-dpi.js';
 import { renderForPng, renderForPdf, renderThumbnail, canvasToBlob } from './render.js';
 import { SHAPES, DEFAULT_SHAPE } from './shapes.js';
-import { PAPER_SIZES, EXPORT_DPI, mmToInches, mmToPx, effectiveDpi } from './units.js';
+import { createStripSvg } from './svg-export.js';
+import { PAPER_SIZES, CRICUT_MATS, EXPORT_DPI, mmToInches, mmToPx, effectiveDpi } from './units.js';
 
 const STORAGE_KEY = 'recorte-cricut:ajustes:v1';
 const SIZE_PRESETS_CM = [2.5, 3, 4, 5, 6, 7, 8, 10];
@@ -23,6 +24,7 @@ const DEFAULTS = {
     mode: 'auto',
     cutGuide: false,
     verificationBar: true,
+    mat: 'none'
   },
   safeMm: 2,
   lastSizeMm: 50,
@@ -66,6 +68,8 @@ const els = {
   preview: $('sheet-preview'),
   downloadPdf: $('download-pdf'),
   toast: $('toast'),
+  mat: $('mat'),
+  downloadSvg: $('download-svg')
 };
 
 const editor = new CropEditor(els.editorCanvas, {
@@ -85,6 +89,7 @@ function loadSettings() {
     const sheet = { ...fresh.sheet, ...parsed.sheet };
     if (!PAPER_SIZES[sheet.paper]) sheet.paper = fresh.sheet.paper;
     if (!['auto', 'grid'].includes(sheet.mode)) sheet.mode = fresh.sheet.mode;
+    if (!CRICUT_MATS[sheet.mat]) sheet.mat = fresh.sheet.mat;
     sheet.marginMm = toNumber(sheet.marginMm, fresh.sheet.marginMm, 0, 40);
     sheet.gapMm = toNumber(sheet.gapMm, fresh.sheet.gapMm, 0, 30);
     sheet.bleedMm = toNumber(sheet.bleedMm, fresh.sheet.bleedMm, 0, 5);
@@ -506,6 +511,10 @@ els.paper.append(
   ...Object.entries(PAPER_SIZES).map(([key, paper]) => new Option(paper.label, key)),
 );
 
+els.mat.append(
+  ...Object.entries(CRICUT_MATS).map(([key, mat]) => new Option(mat.label, key)),
+);
+
 function syncSheetForm() {
   const s = state.sheet;
   els.paper.value = s.paper;
@@ -515,6 +524,7 @@ function syncSheetForm() {
   els.mode.value = s.mode;
   els.cutGuide.checked = s.cutGuide;
   els.verificationBar.checked = s.verificationBar;
+  els.mat.value = s.mat;
 }
 
 function readSheetForm() {
@@ -526,6 +536,16 @@ function readSheetForm() {
   s.mode = els.mode.value === 'grid' ? 'grid' : 'auto';
   s.cutGuide = els.cutGuide.checked;
   s.verificationBar = els.verificationBar.checked;
+
+  const prevMat = s.mat;
+  s.mat = CRICUT_MATS[els.mat.value] ? els.mat.value : s.mat;
+  if (prevMat === 'none' && s.mat !== 'none' && s.bleedMm === 0) {
+    s.bleedMm = 1.5;
+    els.bleed.value = '1.5';
+    s.cutGuide = false;
+    els.cutGuide.checked = false;
+    toast('Modo Cricut Joy: se activó 1.5 mm de sangrado para compensar tolerancias del tapete.');
+  }
 }
 
 els.sheetForm.addEventListener('input', () => {
@@ -551,6 +571,7 @@ function computeLayout() {
     gap: state.sheet.gapMm,
     bleed: state.sheet.bleedMm,
     mode: state.sheet.mode,
+    mat: CRICUT_MATS[state.sheet.mat]
   });
   return { paper, result };
 }
@@ -582,6 +603,10 @@ function updateSheet() {
     notes.push(`La barra de 5 cm necesita un margen de al menos ${MIN_MARGIN_FOR_BAR_MM} mm; no se incluirá.`);
   }
 
+  const isMatMode = state.sheet.mat !== 'none';
+  els.downloadSvg.hidden = !isMatMode;
+  els.downloadSvg.disabled = total === 0;
+
   els.summary.textContent = notes.join(' ');
   els.summary.classList.toggle('warn', oversizeNames.length > 0);
   els.downloadPdf.disabled = total === 0;
@@ -608,6 +633,9 @@ function renderPreview(paper, result) {
       svg('rect', { x: 0, y: 0, width: paper.width, height: paper.height, class: 'sheet-paper' }),
       svg('rect', { x: m, y: m, width: paper.width - 2 * m, height: paper.height - 2 * m, class: 'sheet-margin' }),
     );
+    for (const s of result.stripsPerPage?.[index] ?? []) {
+      root.append(svg('rect', { x: s.x, y: s.y, width: s.width, height: s.height, class: 'sheet-strip' }));
+    }
     for (const p of page) {
       const item = itemById(itemIdOf(p.id));
       if (bleedMm > 0) root.append(svg('circle', { cx: p.cx, cy: p.cy, r: p.footprint / 2, class: 'sheet-bleed' }));
@@ -675,6 +703,7 @@ els.downloadPdf.addEventListener('click', async () => {
       pages,
       cutGuide: state.sheet.cutGuide,
       verificationBar: state.sheet.verificationBar && state.sheet.marginMm >= MIN_MARGIN_FOR_BAR_MM,
+      strips: result.stripsPerPage ?? []
     });
     downloadBlob(new Blob([bytes], { type: 'application/pdf' }), `hoja-${state.sheet.paper}-${timestamp()}.pdf`);
     toast('PDF listo. Imprímelo al 100 % / tamaño real y mide la barra de 5 cm.');
@@ -685,6 +714,36 @@ els.downloadPdf.addEventListener('click', async () => {
     els.downloadPdf.textContent = label;
     els.downloadPdf.disabled = false;
   }
+});
+
+els.downloadSvg.addEventListener('click', async () => {
+  const { result } = computeLayout();
+  if (!result.stripsPerPage?.length) return;
+  const stamp = timestamp();
+
+  // Si todas las tiras tienen exactamente la misma distribución, podríamos bajar solo una,
+  // pero exportar cada tira única evita errores si la última hoja lleva menos copias.
+  let count = 0;
+  for (let pIdx = 0; pIdx < result.stripsPerPage.length; pIdx++) {
+    for (const strip of result.stripsPerPage[pIdx]) {
+      count++;
+      const placements = strip.placements.map((p) => ({
+        cx: p.cx,
+        cy: p.cy,
+        cut: p.size,
+        shape: SHAPES[itemById(itemIdOf(p.id)).shape],
+      }));
+      const svgText = createStripSvg(strip, placements);
+      const suffix = result.pages.length === 1 && result.stripsPerPage[0].length === 1
+        ? ''
+        : `-hoja${pIdx + 1}-tira${strip.index + 1}`;
+      downloadBlob(new Blob([svgText], { type: 'image/svg+xml' }), `corte-joy${suffix}-${stamp}.svg`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  toast(
+    `SVG listo (${count}). En Design Space: sube el SVG, selecciona todo, pulsa "Adjuntar" (Attach) y oculta el rectángulo azul antes de cortar.`,
+  );
 });
 
 /* ---------- Subir: botón, arrastrar y pegar ---------- */

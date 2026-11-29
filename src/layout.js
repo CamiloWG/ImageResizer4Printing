@@ -1,47 +1,161 @@
-// Acomodo de figuras en hojas. Todas las medidas en milímetros, origen arriba a la izquierda.
-//
-// Cada figura ocupa un cuadrado de lado `size + 2 * bleed` (su "huella").
-// Entre huellas se deja `gap`. Todo debe quedar dentro de los márgenes.
+// Acomodo de figuras en hojas o en tiras para tapete (Cricut Joy).
+// Todas las medidas en milímetros, origen arriba a la izquierda.
 
 const EPS = 1e-6;
+const STRIP_GAP_MM = 4; // Separación entre tiras en la misma hoja para cortar con tijera/guillotina
+
+/**
+ * Calcula cuántas tiras de tapete caben en una hoja física respetando el margen de impresión.
+ * Si el tapete es más ancho/largo que el área imprimible (ej. Carta con margen de 10 mm no deja
+ * meter 2 tiras de 114.3 mm lado a lado, pero 1 sí, o 2 giradas si el usuario baja márgenes),
+ * recorta el largo máximo al área imprimible de la hoja (ideal para el tapete de 12 in en Carta/A4).
+ */
+export function computeMatStrips({ pageWidth, pageHeight, margin, mat }) {
+  if (!mat || !mat.cardWidth) return null;
+  const availW = pageWidth - 2 * margin;
+  const availH = pageHeight - 2 * margin;
+
+  const stripW = Math.min(mat.cardWidth, availW);
+  const stripH = Math.min(mat.cardHeight, availH);
+  if (stripW <= 2 * mat.inset || stripH <= 2 * mat.inset) return [];
+
+  const cols = Math.max(1, Math.floor((availW + STRIP_GAP_MM + EPS) / (stripW + STRIP_GAP_MM)));
+  const rows = Math.max(1, Math.floor((availH + STRIP_GAP_MM + EPS) / (stripH + STRIP_GAP_MM)));
+
+  const totalW = cols * stripW + (cols - 1) * STRIP_GAP_MM;
+  const startX = margin + (availW - totalW) / 2;
+  const startY = margin;
+
+  const strips = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = startX + c * (stripW + STRIP_GAP_MM);
+      const y = startY + r * (stripH + STRIP_GAP_MM);
+      strips.push({
+        x,
+        y,
+        width: stripW,
+        height: stripH,
+        inset: mat.inset,
+        // Caja interna segura donde pueden ir las figuras (respeta la reserva de Cricut + 1 mm extra)
+        box: {
+          left: x + mat.inset,
+          top: y + mat.inset,
+          right: x + stripW - mat.inset,
+          bottom: y + stripH - mat.inset,
+          width: stripW - 2 * mat.inset,
+          height: stripH - 2 * mat.inset,
+        },
+      });
+    }
+  }
+  return strips;
+}
 
 /**
  * @param {Array<{id: string, size: number, allowsHex?: boolean}>} figures  size = medida de corte (mm)
  * @param {{pageWidth: number, pageHeight: number, margin: number, gap: number, bleed: number,
- *          mode: 'grid' | 'auto'}} options
- * @returns {{pages: Array<Array<{id: string, size: number, footprint: number, cx: number, cy: number}>>,
- *            oversize: string[], strategy: 'grid' | 'hex'}}
+ *          mode: 'grid' | 'auto', mat?: {cardWidth: number, cardHeight: number, inset: number}}} options
  */
 export function layoutSheet(figures, options) {
+  const matStrips = computeMatStrips(options);
+  if (matStrips) {
+    return layoutInStrips(figures, matStrips, options);
+  }
+
   const box = usableBox(options);
+  const { fitting, oversize } = splitFitting(figures, box, options.bleed);
+  const sorted = sortLargestFirst(fitting);
+
+  const grid = shelfLayout(sorted, box, options);
+  if (options.mode !== 'auto' || sorted.length === 0) {
+    return { pages: grid, stripsPerPage: null, oversize, strategy: 'grid' };
+  }
+
+  const grouped = groupedLayout(sorted, box, options);
+  const better = compareLayouts(grouped.pages, grid) < 0;
+  return better && grouped.usedHex
+    ? { pages: grouped.pages, stripsPerPage: null, oversize, strategy: 'hex' }
+    : { pages: grid, stripsPerPage: null, oversize, strategy: 'grid' };
+}
+
+function layoutInStrips(figures, stripTemplates, options) {
+  if (stripTemplates.length === 0) {
+    return { pages: [], stripsPerPage: [], oversize: figures.map((f) => f.id), strategy: 'grid' };
+  }
+  // Todas las plantillas de tira tienen el mismo tamaño; empaquetamos como mini-páginas del tamaño de 1 tira
+  const firstBox = stripTemplates[0].box;
+  const miniOptions = {
+    pageWidth: firstBox.width,
+    pageHeight: firstBox.height,
+    margin: 0,
+    gap: options.gap,
+    bleed: options.bleed,
+    mode: options.mode,
+  };
+  const miniResult = layoutSheet(figures, miniOptions);
+
+  // Ahora repartimos las mini-páginas (tiras ocupadas) en hojas físicas de `stripTemplates.length` tiras cada una
+  const perSheet = stripTemplates.length;
+  const pages = [];
+  const stripsPerPage = [];
+
+  for (let i = 0; i < miniResult.pages.length; i += perSheet) {
+    const chunk = miniResult.pages.slice(i, i + perSheet);
+    const pagePlacements = [];
+    const pageStrips = [];
+
+    chunk.forEach((miniPage, idx) => {
+      const tpl = stripTemplates[idx];
+      const placed = miniPage.map((p) => ({
+        ...p,
+        cx: p.cx + tpl.box.left,
+        cy: p.cy + tpl.box.top,
+        stripIndex: idx,
+      }));
+      pagePlacements.push(...placed);
+      pageStrips.push({
+        index: idx,
+        x: tpl.x,
+        y: tpl.y,
+        width: tpl.width,
+        height: tpl.height,
+        inset: tpl.inset,
+        placements: placed,
+      });
+    });
+
+    pages.push(pagePlacements);
+    stripsPerPage.push(pageStrips);
+  }
+
+  return {
+    pages,
+    stripsPerPage,
+    oversize: miniResult.oversize,
+    strategy: miniResult.strategy,
+  };
+}
+
+function splitFitting(figures, box, bleed) {
   const fitting = [];
   const oversize = [];
-
   for (const f of figures) {
-    const footprint = f.size + 2 * options.bleed;
+    const footprint = f.size + 2 * bleed;
     if (footprint > box.width + EPS || footprint > box.height + EPS || f.size <= 0) {
       oversize.push(f.id);
     } else {
       fitting.push(f);
     }
   }
+  return { fitting, oversize };
+}
 
-  // Orden estable de mayor a menor: las figuras grandes primero aprovechan mejor la hoja.
-  const sorted = fitting
+function sortLargestFirst(figures) {
+  return figures
     .map((f, index) => ({ f, index }))
     .sort((a, b) => b.f.size - a.f.size || a.index - b.index)
     .map(({ f }) => f);
-
-  const grid = shelfLayout(sorted, box, options);
-  if (options.mode !== 'auto' || sorted.length === 0) {
-    return { pages: grid, oversize, strategy: 'grid' };
-  }
-
-  const grouped = groupedLayout(sorted, box, options);
-  const better = compareLayouts(grouped.pages, grid) < 0;
-  return better && grouped.usedHex
-    ? { pages: grouped.pages, oversize, strategy: 'hex' }
-    : { pages: grid, oversize, strategy: 'grid' };
 }
 
 /** Cuántas figuras de un tamaño caben en una hoja vacía, con la estrategia indicada. */
@@ -69,13 +183,11 @@ function usableBox({ pageWidth, pageHeight, margin }) {
   };
 }
 
-/** Cuántas piezas de tamaño `s` separadas `pitch` caben en `length`. */
 function countFitting(length, s, pitch) {
   if (length - s < -EPS) return 0;
   return Math.floor((length - s) / pitch + EPS) + 1;
 }
 
-/** Cuadrícula por filas: llena de izquierda a derecha; admite tamaños mezclados. */
 function shelfLayout(figs, box, { bleed, gap }) {
   const pages = [];
   let page = null;
@@ -107,10 +219,6 @@ function shelfLayout(figs, box, { bleed, gap }) {
   return pages;
 }
 
-/**
- * Agrupa por tamaño y, para cada grupo de círculos, usa tresbolillo si en una hoja
- * caben más que en cuadrícula. Cada grupo empieza en una fila nueva.
- */
 function groupedLayout(figs, box, options) {
   const { bleed, gap } = options;
   const pages = [];
@@ -171,7 +279,6 @@ function groupedLayout(figs, box, options) {
   return { pages, usedHex };
 }
 
-/** Negativo si `a` usa menos papel que `b`. */
 function compareLayouts(a, b) {
   if (a.length !== b.length) return a.length - b.length;
   return lastBottom(a) - lastBottom(b);

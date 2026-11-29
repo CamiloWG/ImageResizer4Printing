@@ -27,3 +27,23 @@ export function dpiToPixelsPerMeter(dpi) {
 export function effectiveDpi(sourcePxAcross, sizeMm) {
   return sourcePxAcross / mmToInches(sizeMm);
 }
+
+
+// Margen perimetral que Cricut Design Space reserva automáticamente en el tapete (0.125 in).
+export const JOY_MAT_INSET_MM = 0.125 * MM_PER_INCH; // 3.175 mm
+
+export const CRICUT_MATS = {
+  none: { label: 'Sin tapete (hoja completa)' },
+  'joy-short': {
+    label: 'Cricut Joy · Tapete 4.5 × 6.5 in',
+    cardWidth: 4.5 * MM_PER_INCH,   // 114.3 mm (ancho de la cuadrícula)
+    cardHeight: 6.5 * MM_PER_INCH,  // 165.1 mm (alto de la cuadrícula)
+    inset: JOY_MAT_INSET_MM,
+  },
+  'joy-long': {
+    label: 'Cricut Joy · Tapete 4.5 × 12 in (ajustado al alto de la hoja)',
+    cardWidth: 4.5 * MM_PER_INCH,   // 114.3 mm
+    cardHeight: 12 * MM_PER_INCH,   // 304.8 mm (se recortará al alto útil del papel si es Carta/A4)
+    inset: JOY_MAT_INSET_MM,
+  },
+};

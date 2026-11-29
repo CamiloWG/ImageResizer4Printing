@@ -93,6 +93,10 @@
         <h2 id="h-sheet"><span class="step">3</span> Hoja para imprimir</h2>
         <form class="sheet-form" id="sheet-form">
           <label class="wide">
+            Tapete Cricut (corte sin sensor)
+            <select id="mat"></select>
+          </label>
+          <label class="wide">
             Papel
             <select id="paper"></select>
           </label>
@@ -113,6 +117,9 @@
         <p class="summary" id="sheet-summary" role="status"></p>
         <div class="sheet-preview" id="sheet-preview"></div>
         <button type="button" class="primary" id="download-pdf" disabled>Descargar PDF</button>
+        <button type="button" id="download-svg" class="secondary-action" hidden>
+          Descargar SVG de corte para Design Space
+        </button>
 
         <details class="help">
           <summary>¿PNG o PDF? ¿Cuál uso?</summary>
