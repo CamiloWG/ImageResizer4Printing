@@ -742,7 +742,7 @@ els.downloadSvg.addEventListener('click', async () => {
     }
   }
   toast(
-    `SVG listo (${count}). En Design Space: sube el SVG, selecciona todo, pulsa "Adjuntar" (Attach) y oculta el rectángulo azul antes de cortar.`,
+    `SVG listo (${count}). En Design Space: sube el SVG, NO ocultes el cuadro azul (déjalo en Corte o Pluma) y pulsa "Adjuntar" (Attach).`,
   );
 });
 

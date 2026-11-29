@@ -2,14 +2,10 @@
 // Todas las medidas en milímetros, origen arriba a la izquierda.
 
 const EPS = 1e-6;
-const STRIP_GAP_MM = 4; // Separación entre tiras en la misma hoja para cortar con tijera/guillotina
+const STRIP_GAP_MM = 4;
+// Evita que el redondeo decimal en Design Space supere el límite estricto de 4.25 × 6.25 in.
+const DESIGN_SPACE_LIMIT_EPS_MM = 0.25;
 
-/**
- * Calcula cuántas tiras de tapete caben en una hoja física respetando el margen de impresión.
- * Si el tapete es más ancho/largo que el área imprimible (ej. Carta con margen de 10 mm no deja
- * meter 2 tiras de 114.3 mm lado a lado, pero 1 sí, o 2 giradas si el usuario baja márgenes),
- * recorta el largo máximo al área imprimible de la hoja (ideal para el tapete de 12 in en Carta/A4).
- */
 export function computeMatStrips({ pageWidth, pageHeight, margin, mat }) {
   if (!mat || !mat.cardWidth) return null;
   const availW = pageWidth - 2 * margin;
@@ -17,13 +13,14 @@ export function computeMatStrips({ pageWidth, pageHeight, margin, mat }) {
 
   const stripW = Math.min(mat.cardWidth, availW);
   const stripH = Math.min(mat.cardHeight, availH);
-  if (stripW <= 2 * mat.inset || stripH <= 2 * mat.inset) return [];
+  const cutW = stripW - 2 * mat.inset - DESIGN_SPACE_LIMIT_EPS_MM;
+  const cutH = stripH - 2 * mat.inset - DESIGN_SPACE_LIMIT_EPS_MM;
+  if (cutW <= 0 || cutH <= 0) return [];
 
   const cols = Math.max(1, Math.floor((availW + STRIP_GAP_MM + EPS) / (stripW + STRIP_GAP_MM)));
   const rows = Math.max(1, Math.floor((availH + STRIP_GAP_MM + EPS) / (stripH + STRIP_GAP_MM)));
 
-  const totalW = cols * stripW + (cols - 1) * STRIP_GAP_MM;
-  const startX = margin + (availW - totalW) / 2;
+  const startX = margin;
   const startY = margin;
 
   const strips = [];
@@ -31,21 +28,22 @@ export function computeMatStrips({ pageWidth, pageHeight, margin, mat }) {
     for (let c = 0; c < cols; c++) {
       const x = startX + c * (stripW + STRIP_GAP_MM);
       const y = startY + r * (stripH + STRIP_GAP_MM);
+      // El origen superior izquierdo queda a `mat.inset` exacto (3.175 mm = 0.125 in) del borde del papel.
+      const cutArea = {
+        left: x + mat.inset,
+        top: y + mat.inset,
+        right: x + mat.inset + cutW,
+        bottom: y + mat.inset + cutH,
+        width: cutW,
+        height: cutH,
+      };
       strips.push({
         x,
         y,
         width: stripW,
         height: stripH,
         inset: mat.inset,
-        // Caja interna segura donde pueden ir las figuras (respeta la reserva de Cricut + 1 mm extra)
-        box: {
-          left: x + mat.inset,
-          top: y + mat.inset,
-          right: x + stripW - mat.inset,
-          bottom: y + stripH - mat.inset,
-          width: stripW - 2 * mat.inset,
-          height: stripH - 2 * mat.inset,
-        },
+        box: cutArea,
       });
     }
   }
@@ -121,6 +119,7 @@ function layoutInStrips(figures, stripTemplates, options) {
         width: tpl.width,
         height: tpl.height,
         inset: tpl.inset,
+        cutArea: tpl.box,
         placements: placed,
       });
     });

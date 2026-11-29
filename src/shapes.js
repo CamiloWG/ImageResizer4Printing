@@ -36,9 +36,9 @@ export const SHAPES = {
         'h',
       ].join('\n');
     },
-    /** Elemento SVG de corte. (cx, cy) y medidas en mm. */
+    /** Elemento SVG de corte. Recibe coordenadas y medidas en las unidades del viewBox (pt). */
     svgElement(cx, cy, w, h) {
-      return `<ellipse cx="${fmt(cx)}" cy="${fmt(cy)}" rx="${fmt(w / 2)}" ry="${fmt(h / 2)}" fill="none" stroke="#ff3d7f" stroke-width="0.3" />`;
+      return `<ellipse cx="${fmt(cx)}" cy="${fmt(cy)}" rx="${fmt(w / 2)}" ry="${fmt(h / 2)}" fill="none" stroke="#ff3d7f" stroke-width="0.75" />`;
     },
   },
 };

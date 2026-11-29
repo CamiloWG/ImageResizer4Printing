@@ -1,32 +1,43 @@
-// Genera el archivo SVG de corte sincronizado con una tira del PDF para Cricut Joy.
+// Genera el archivo SVG de corte en puntos a 72 DPI + dimensiones en pulgadas.
+// Esto garantiza escala 100 % idéntica tanto al imprimir en navegador como al subir a Cricut Design Space.
 
-function fmt(n) {
-  return Number(n.toFixed(3)).toString();
+import { PT_PER_MM, MM_PER_INCH } from './units.js';
+
+function fmt(n, decimals = 3) {
+  return Number(n.toFixed(decimals)).toString();
 }
 
 /**
- * @param {object} strip  Tira calculada: { x, y, width, height, inset } en mm sobre la hoja
+ * @param {{cutArea: {left: number, top: number, width: number, height: number}}} strip
  * @param {Array<{cx: number, cy: number, cut: number, shape: {svgElement: Function}}>} placements
- * @returns {string} Contenido del archivo .svg
+ * @returns {string}
  */
 export function createStripSvg(strip, placements) {
-  // Tamaño exacto del área cortable (la tarjeta menos los 3.175 mm por lado que reserva Cricut).
-  const cutAreaW = strip.width - 2 * strip.inset;
-  const cutAreaH = strip.height - 2 * strip.inset;
-  const originX = strip.x + strip.inset;
-  const originY = strip.y + strip.inset;
+  const { left: originX, top: originY, width: wMm, height: hMm } = strip.cutArea;
+
+  const wIn = wMm / MM_PER_INCH;
+  const hIn = hMm / MM_PER_INCH;
+  const wPt = wMm * PT_PER_MM;
+  const hPt = hMm * PT_PER_MM;
 
   const shapesSvg = placements
-    .map((p) => p.shape.svgElement(p.cx - originX, p.cy - originY, p.cut, p.cut))
+    .map((p) => {
+      const cxPt = (p.cx - originX) * PT_PER_MM;
+      const cyPt = (p.cy - originY) * PT_PER_MM;
+      const cutPt = p.cut * PT_PER_MM;
+      return p.shape.svgElement(cxPt, cyPt, cutPt, cutPt);
+    })
     .join('\n    ');
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(cutAreaW)}mm" height="${fmt(cutAreaH)}mm" viewBox="0 0 ${fmt(cutAreaW)} ${fmt(cutAreaH)}">`,
-    '  <!-- 1. Selecciona todo y haz clic en "Adjuntar" (Attach) en Design Space -->',
-    '  <!-- 2. Oculta o cambia a "Dibujar" el rectángulo guía azul antes de cortar (o déjalo si usas plantilla/jig) -->',
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(wIn, 4)}in" height="${fmt(hIn, 4)}in" viewBox="0 0 ${fmt(wPt)} ${fmt(hPt)}">`,
+    '  <!-- IMPORTANTE EN DESIGN SPACE: -->',
+    '  <!-- 1. Verifica arriba que mida ' + `${fmt(wMm / 10, 2)} x ${fmt(hMm / 10, 2)} cm` + ' -->',
+    '  <!-- 2. NO ocultes el rectángulo azul (déjalo en Corte básico o cámbialo a Pluma) -->',
+    '  <!-- 3. Selecciona todo y pulsa "Adjuntar" (Attach) antes de darle a "Hacerlo" -->',
     '  <g id="marco-anclaje">',
-    `    <rect x="0" y="0" width="${fmt(cutAreaW)}" height="${fmt(cutAreaH)}" fill="none" stroke="#0070f3" stroke-width="0.3" />`,
+    `    <rect x="0" y="0" width="${fmt(wPt)}" height="${fmt(hPt)}" fill="none" stroke="#0070f3" stroke-width="0.75" />`,
     '  </g>',
     '  <g id="lineas-de-corte">',
     `    ${shapesSvg}`,

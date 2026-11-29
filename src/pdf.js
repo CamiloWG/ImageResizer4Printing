@@ -162,19 +162,43 @@ export function createSheetPdf({
       const sw = toPt(s.width);
       const sh = toPt(s.height);
       const topY = H - toPt(s.y);
-      // Rectángulo punteado para recortar con tijera/guillotina y marca sólida en la esquina (0,0)
+
+      // 1. Borde exterior punteado (tamaño del tapete para recortar con tijera y pegar en (0,0))
       ops.push(
         'q',
-        '0.35 G 0.5 w [4 3] 0 d',
+        '0.45 G 0.5 w [4 3] 0 d',
         `${fmt(sx)} ${fmt(sy)} ${fmt(sw)} ${fmt(sh)} re S`,
         '[] 0 d 0 G 1.2 w',
         `${fmt(sx)} ${fmt(topY - toPt(5))} m ${fmt(sx)} ${fmt(topY)} l ${fmt(sx + toPt(5))} ${fmt(topY)} l S`,
         'Q',
       );
+
+      // 2. Escuadras azules en las 4 esquinas exactas de `cutArea` (coinciden 1:1 con el rectángulo azul del SVG)
+      if (s.cutArea) {
+        const ax0 = toPt(s.cutArea.left);
+        const ax1 = toPt(s.cutArea.left + s.cutArea.width);
+        const ayTop = H - toPt(s.cutArea.top);
+        const ayBot = H - toPt(s.cutArea.top + s.cutArea.height);
+        const arm = toPt(4);
+        ops.push(
+          'q',
+          '0 0.44 0.95 RG 0.6 w',
+          // Superior izquierda
+          `${fmt(ax0)} ${fmt(ayTop - arm)} m ${fmt(ax0)} ${fmt(ayTop)} l ${fmt(ax0 + arm)} ${fmt(ayTop)} l S`,
+          // Superior derecha
+          `${fmt(ax1 - arm)} ${fmt(ayTop)} m ${fmt(ax1)} ${fmt(ayTop)} l ${fmt(ax1)} ${fmt(ayTop - arm)} l S`,
+          // Inferior izquierda
+          `${fmt(ax0)} ${fmt(ayBot + arm)} m ${fmt(ax0)} ${fmt(ayBot)} l ${fmt(ax0 + arm)} ${fmt(ayBot)} l S`,
+          // Inferior derecha
+          `${fmt(ax1 - arm)} ${fmt(ayBot)} m ${fmt(ax1)} ${fmt(ayBot)} l ${fmt(ax1)} ${fmt(ayBot + arm)} l S`,
+          'Q',
+        );
+      }
+
       textParts.push({
-        text: `Tira ${s.index + 1} (${Math.round(s.width)}x${Math.round(s.height)} mm) - Recorta el borde punteado y pega esta esquina en (0,0) del tapete`,
-        x: sx + toPt(2),
-        y: topY - toPt(2.8),
+        text: `Tira ${s.index + 1}: recorta el borde punteado y pega la esquina negra en (0,0) del tapete`,
+        x: sx + toPt(6),
+        y: topY - toPt(2.3),
       });
     }
 
